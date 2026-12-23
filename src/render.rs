@@ -58,15 +58,11 @@ pub fn frame(
         };
         put(cell.0, cell.1, 0, style, "██");
     }
-    let message = if game.crashed {
-        Some(format!(" Crashed at {}. Enter to play again ", game.score))
-    } else {
-        app.pause.map(|p| format!(" {} ", p.message()))
-    };
-    if let Some(text) = message {
-        let text: String = text.chars().take(width).collect();
-        let left = (width - text.chars().count()) / 2;
-        put(0, game.rows / 2 - 2, left, "7", &text);
+    let message: Vec<String> = app.message().iter().flat_map(|text| wrap(text, width - 4)).collect();
+    let widest = message.iter().map(|text| text.chars().count()).max().unwrap_or(0) + 2;
+    let top = (game.rows - message.len() as i16) / 2;
+    for (i, text) in message.iter().enumerate() {
+        put(0, top + i as i16, (width - widest) / 2, "7", &format!("{text:^widest$}"));
     }
 
     let seconds = app.working_for().as_secs();
@@ -96,6 +92,23 @@ pub fn frame(
     let note = if app.checks_failing { "31" } else { PLAIN };
     out.push(line(&[(note, app.note.clone()), (DIM, keys)], limit, colour));
     Some(out)
+}
+
+/// Breaks text between words. The words are all ours and short, so none needs splitting.
+fn wrap(text: &str, limit: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split(' ') {
+        let line = lines.last_mut().expect("starts with one line");
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > limit {
+            lines.push(word.into());
+        } else {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+    }
+    lines
 }
 
 fn paint(style: &str, text: &str, colour: bool) -> String {
@@ -175,5 +188,23 @@ mod tests {
         }
         assert!(!text.contains('\x1b'));
         assert!(frame(&app, &HERE, size, true).unwrap().join("").contains("\x1b[33m◆"));
+    }
+
+    #[test]
+    fn a_long_message_wraps_instead_of_being_cut_off() {
+        let size = (38, 14);
+        let mut app = App::new(size, 0, 3);
+        for i in 0..12 {
+            app.agent_did(Event::Edited(format!("{i}.rs")));
+            app.agent_did(Event::Ran("ls".into()));
+        }
+        app.agent_did(Event::Committed);
+        app.input(Input::Resume, size);
+        (0..60).for_each(|_| app.tick());
+        let text = frame(&app, &HERE, size, false).unwrap().join("\n");
+        for part in ["Crashed!", "Your agent edited 12 files, ran", "committed once.", "Enter to play again"]
+        {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
     }
 }

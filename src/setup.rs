@@ -60,6 +60,14 @@ pub fn run(remove: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the hook is in the settings. Unreadable settings count as yes: setup could not help.
+pub fn is_on() -> bool {
+    let settings = sessions::claude_folder().map(|folder| read(&folder.join("settings.json")));
+    let Some(Ok(settings)) = settings else { return true };
+    let groups = settings["hooks"][EVENT].as_array().into_iter().flatten();
+    groups.filter_map(|group| group["hooks"].as_array()).flatten().any(is_ours)
+}
+
 fn confirm(question: &str) -> Result<bool, String> {
     print!("{question} [y/N] ");
     let mut answer = String::new();

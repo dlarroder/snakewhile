@@ -1,7 +1,7 @@
 //! Finds Claude Code session logs and follows them as they grow. Read-only.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -56,6 +56,15 @@ impl State {
             _ => None,
         }
     }
+}
+
+/// The folder the session started in. Later lines follow the agent around as it changes folder.
+fn project(log: &Path) -> Option<String> {
+    let start = BufReader::new(File::open(log).ok()?.take(TAIL));
+    start.lines().map_while(Result::ok).filter(|line| line.contains("\"cwd\"")).find_map(|line| {
+        let entry: Value = serde_json::from_str(&line).ok()?;
+        Some(label(base_name(entry["cwd"].as_str()?), 24))
+    })
 }
 
 /// A log being read as it grows.
@@ -130,7 +139,7 @@ impl Follower {
         let written = fs::metadata(path)?.modified().ok();
         let mut follower = Self {
             path: path.to_owned(),
-            folder: "unknown".into(),
+            folder: project(path).unwrap_or_else(|| "unknown".into()),
             state: State::Idle,
             log: Log::near_the_end(path.to_owned()),
             prompt: None,
@@ -210,12 +219,6 @@ impl Follower {
                 }
             }
             events.extend(found);
-            if line.contains("\"cwd\"")
-                && let Ok(entry) = serde_json::from_str::<Value>(line)
-                && let Some(cwd) = entry["cwd"].as_str()
-            {
-                self.folder = label(base_name(cwd), 24);
-            }
         }
         if let Some(state) = events.iter().rev().find_map(State::from_event) {
             self.state = state;
@@ -368,5 +371,15 @@ mod tests {
         append(&log, &tool("2", "rm x"));
         follower.poll();
         assert_eq!(follower.state, State::NeedsYou);
+    }
+
+    #[test]
+    fn the_project_name_stays_when_the_agent_changes_folder() {
+        let log = temp("folder").join("a.jsonl");
+        append(&log, &format!("{{}}\n{PROMPT}\n{}\n", PROMPT.replace("/home/me/shop", "/tmp/elsewhere")));
+        let mut follower = Follower::open(&log, None).unwrap();
+        append(&log, &(PROMPT.replace("/home/me/shop", "/tmp/again") + "\n"));
+        follower.poll();
+        assert_eq!(follower.folder, "shop");
     }
 }

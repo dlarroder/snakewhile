@@ -25,7 +25,6 @@ use game::Direction;
 use render::Watching;
 use sessions::{Follower, State};
 
-const STEP: Duration = Duration::from_millis(110);
 const POLL: Duration = Duration::from_millis(250);
 const SCAN: Duration = Duration::from_secs(3);
 const DEMO: Duration = Duration::from_millis(2500);
@@ -47,6 +46,7 @@ Usage: snakewhile [--demo]
 
 Food   • crumb 1   ◆ command 2   ◆ edited file 3   ★ commit 10
 Walls  go up when checks fail and come down, for 5 points, when they pass
+Speed  goes up a little with everything you eat
 Keys   arrows or WASD move, space pauses, R restarts, Tab next agent, Q quits
 ";
 
@@ -203,6 +203,9 @@ fn play(demo: bool) -> io::Result<()> {
     let saved = if demo { 0 } else { load_best() };
     let mut size = terminal::size()?;
     let mut app = App::new(size, saved, seed);
+    if !demo && !setup::is_on() {
+        app.tip = Some("Tip: npx snakewhile setup lets it pause for approvals");
+    }
     let mut agents = Agents::default();
     let mut pretend = demo_events();
 
@@ -236,7 +239,7 @@ fn play(demo: bool) -> io::Result<()> {
             }
         }
         if now >= step {
-            step = now + STEP;
+            step = now + app.game.pace();
             app.tick();
         }
 

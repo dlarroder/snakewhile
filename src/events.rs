@@ -161,7 +161,20 @@ fn without_heredocs(command: &str) -> String {
     kept
 }
 
-/// The words of each simple command in a shell line, without `X=1` prefixes.
+/// Words that come before the real command, such as `until` or `X=1`.
+fn leads_to_a_command(word: &str) -> bool {
+    matches!(word, "if" | "elif" | "while" | "until" | "then" | "else" | "do" | "time" | "sudo" | "env")
+        || word.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+/// Words that start a piece of shell with no command in it.
+fn is_shell_wording(word: &str) -> bool {
+    matches!(word, "for" | "case" | "esac" | "done" | "fi" | "[" | "[[" | "}" | ")" | ":" | "true" | "false")
+}
+
+/// The words of each simple command in a shell line.
 fn simple_commands(command: &str) -> Vec<Vec<String>> {
     without_heredocs(command)
         .split(['\n', ';', '|', '&'])
@@ -169,23 +182,18 @@ fn simple_commands(command: &str) -> Vec<Vec<String>> {
             part.split_whitespace()
                 .map(|w| w.trim_start_matches(['(', '{', '!']))
                 .filter(|w| !w.is_empty())
-                .skip_while(|w| {
-                    w.split_once('=').is_some_and(|(name, _)| {
-                        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    })
-                })
+                .skip_while(|w| leads_to_a_command(w))
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         })
-        .filter(|words| !words.is_empty() && !words[0].starts_with('#'))
+        .filter(|words| !words.is_empty() && !words[0].starts_with('#') && !is_shell_wording(&words[0]))
         .collect()
 }
 
 pub fn command_name(command: &str) -> String {
     let commands = simple_commands(command);
-    let dull = |w: &str| {
-        matches!(w, "cd" | "echo" | "export" | "set" | "source" | "sleep" | "for" | "do" | "if" | "then")
-    };
+    let dull =
+        |w: &str| matches!(w, "cd" | "echo" | "printf" | "export" | "set" | "source" | "sleep" | "wait");
     let Some(words) = commands.iter().find(|w| !dull(&w[0])).or(commands.first()) else {
         return "command".into();
     };
@@ -397,5 +405,20 @@ mod tests {
         assert_eq!(label("\u{1b}[2Jevil\u{7}", 18), "[2Jevil");
         assert_eq!(label("日本", 18), "?");
         assert_eq!(base_name("C:\\a\\b.rs"), "b.rs");
+    }
+
+    #[test]
+    fn food_is_named_after_a_command_not_shell_wording() {
+        for (command, name) in [
+            ("until [ -s out.txt ]; do sleep 2; done; cat out.txt", "cat"),
+            ("for f in *.rs; do rustfmt $f; done", "rustfmt"),
+            ("if ! CI=1 npm test; then echo no; fi", "npm test"),
+            ("sudo env A=1 make install", "make"),
+            ("sleep 5", "sleep"),
+            ("[ -f x ]", "command"),
+        ] {
+            assert_eq!(command_name(command), name, "{command}");
+        }
+        assert!(is_check("if ! CI=1 npm test; then exit 1; fi"));
     }
 }

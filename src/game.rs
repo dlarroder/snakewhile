@@ -1,12 +1,16 @@
 //! The rules of the game. Nothing here knows about terminals or agents.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 pub type Cell = (i16, i16);
 
 const MAX_LABELLED: usize = 5;
 const MAX_WALL_CELLS: usize = 24;
 const MAX_TURNS: usize = 3;
+const START_LENGTH: usize = 4;
+const SLOWEST: u64 = 110;
+const FASTEST: u64 = 65;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -82,7 +86,7 @@ impl Game {
         let mut game = Self {
             cols,
             rows,
-            snake: (1..=4).rev().map(|x| (x, y)).collect(),
+            snake: (1..=START_LENGTH as i16).rev().map(|x| (x, y)).collect(),
             food: Vec::new(),
             walls: Vec::new(),
             score: 0,
@@ -174,6 +178,12 @@ impl Game {
         if self.turns.len() < MAX_TURNS && direction != last && direction != last.opposite() {
             self.turns.push_back(direction);
         }
+    }
+
+    /// Time between steps: a little less for everything eaten, down to a playable limit.
+    pub fn pace(&self) -> Duration {
+        let eaten = self.snake.len().saturating_sub(START_LENGTH) as u64;
+        Duration::from_millis(SLOWEST.saturating_sub(eaten * 2).max(FASTEST))
     }
 
     pub fn step(&mut self) {
@@ -297,5 +307,15 @@ mod tests {
         game.add_food(Kind::Commit, "commit");
         game.add_wall();
         assert!(game.food.is_empty() && game.walls.is_empty());
+    }
+
+    #[test]
+    fn eating_speeds_the_snake_up_to_a_limit() {
+        let mut game = empty();
+        assert_eq!(game.pace(), Duration::from_millis(110));
+        game.snake.push_back((0, 0));
+        assert_eq!(game.pace(), Duration::from_millis(108));
+        game.snake.extend([(0, 0); 200]);
+        assert_eq!(game.pace(), Duration::from_millis(65));
     }
 }

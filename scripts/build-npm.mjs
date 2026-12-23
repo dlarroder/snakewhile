@@ -6,7 +6,14 @@ import { basename, join } from "node:path";
 const root = join(import.meta.dirname, "..");
 const PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64"];
 const version = /^version = "(.+)"$/m.exec(readFileSync(join(root, "Cargo.toml"), "utf8"))[1];
-const shared = { version, license: "MIT" };
+const github = "https://github.com/dlarroder/snakewhile";
+const shared = {
+	version,
+	license: "MIT",
+	homepage: `${github}#readme`,
+	repository: { type: "git", url: `git+${github}.git` },
+	bugs: `${github}/issues`,
+};
 
 function write(name, manifest, fill) {
 	const folder = join(root, "npm/dist", basename(name));

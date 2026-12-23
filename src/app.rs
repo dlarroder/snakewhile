@@ -1,5 +1,6 @@
 //! What the player sees and does: the game, plus the state of the agent feeding it.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use crate::events::Event;
@@ -33,6 +34,39 @@ impl Pause {
     }
 }
 
+/// What the agent got done during one round.
+#[derive(Default)]
+struct Tally {
+    files: HashSet<String>,
+    commands: u32,
+    commits: u32,
+    fixes: u32,
+}
+
+impl Tally {
+    fn sentence(&self) -> String {
+        let count = |n: u32, one: &str, many: &str| match n {
+            0 => None,
+            1 => Some(one.to_owned()),
+            _ => Some(many.replace('#', &n.to_string())),
+        };
+        let parts: Vec<String> = [
+            count(self.files.len() as u32, "edited 1 file", "edited # files"),
+            count(self.commands, "ran 1 command", "ran # commands"),
+            count(self.fixes, "fixed failing checks", "fixed failing checks # times"),
+            count(self.commits, "committed once", "committed # times"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        match parts.split_last() {
+            None => "Your agent was busy thinking.".into(),
+            Some((last, [])) => format!("Your agent {last}."),
+            Some((last, rest)) => format!("Your agent {} and {last}.", rest.join(", ")),
+        }
+    }
+}
+
 pub struct App {
     pub game: Game,
     pub pause: Option<Pause>,
@@ -40,6 +74,10 @@ pub struct App {
     pub checks_failing: bool,
     pub agent: State,
     pub best: u32,
+    /// Shown before the first round.
+    pub tip: Option<&'static str>,
+    tally: Tally,
+    best_before: u32,
     working_since: Instant,
     seed: u64,
 }
@@ -54,6 +92,9 @@ impl App {
             checks_failing: false,
             agent: State::Idle,
             best,
+            tip: None,
+            tally: Tally::default(),
+            best_before: best,
             working_since: Instant::now(),
             seed,
         }
@@ -61,6 +102,21 @@ impl App {
 
     pub fn working_for(&self) -> Duration {
         self.working_since.elapsed()
+    }
+
+    /// The message over the board, one paragraph per item.
+    pub fn message(&self) -> Vec<String> {
+        if self.game.crashed {
+            let score = self.game.score;
+            let best = if score > self.best_before { " New best!" } else { "" };
+            return vec![
+                format!("Crashed! You scored {score}.{best}"),
+                self.tally.sentence(),
+                "Enter to play again".into(),
+            ];
+        }
+        let tip = self.tip.filter(|_| self.pause == Some(Pause::Start));
+        self.pause.map(|pause| pause.message().to_owned()).into_iter().chain(tip.map(str::to_owned)).collect()
     }
 
     /// Switches to another agent without treating its current state as news.
@@ -93,6 +149,15 @@ impl App {
                 self.pause = Some(Pause::Agent(state));
             }
             return true;
+        }
+        if !self.game.crashed {
+            match &event {
+                Event::Edited(name) => _ = self.tally.files.insert(name.clone()),
+                Event::Ran(_) => self.tally.commands += 1,
+                Event::Committed => self.tally.commits += 1,
+                Event::ChecksPassed if self.checks_failing => self.tally.fixes += 1,
+                _ => {}
+            }
         }
         match event {
             Event::Edited(name) => {
@@ -158,6 +223,8 @@ impl App {
 
     fn restart(&mut self, size: (u16, u16)) {
         self.best = self.best.max(self.game.score);
+        self.best_before = self.best;
+        self.tally = Tally::default();
         self.seed = self.seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         let (cols, rows) = board(size);
         self.game = Game::new(cols, rows, self.seed);
@@ -229,5 +296,52 @@ mod tests {
         let head = app.game.snake[0];
         app.tick();
         assert_eq!(app.game.snake[0], head);
+    }
+
+    fn crash(app: &mut App) -> Vec<String> {
+        app.input(Input::Resume, SIZE);
+        (0..60).for_each(|_| app.tick());
+        app.message()
+    }
+
+    #[test]
+    fn crashing_recaps_the_round() {
+        let mut app = playing();
+        for event in [
+            Event::Edited("a.rs".into()),
+            Event::Edited("a.rs".into()),
+            Event::Edited("b.rs".into()),
+            Event::Ran("cargo test".into()),
+            Event::ChecksFailed,
+            Event::ChecksPassed,
+            Event::ChecksPassed,
+            Event::Committed,
+        ] {
+            app.agent_did(event);
+        }
+        let message = crash(&mut app);
+        assert!(message[0].ends_with("New best!"), "{message:?}");
+        assert_eq!(
+            message[1],
+            "Your agent edited 2 files, ran 1 command, fixed failing checks and committed once."
+        );
+        app.agent_did(Event::Ran("ls".into()));
+        assert_eq!(app.message(), message);
+        app.input(Input::Restart, SIZE);
+        app.best = 999;
+        app.best_before = 999;
+        let next = crash(&mut app);
+        assert!(!next[0].contains("best"));
+        assert_eq!(next[1], "Your agent was busy thinking.");
+    }
+
+    #[test]
+    fn the_tip_is_only_on_the_start_screen() {
+        let mut app = App::new(SIZE, 0, 1);
+        app.tip = Some("tip");
+        assert_eq!(app.message().last().unwrap(), "tip");
+        app.input(Input::Turn(Direction::Up), SIZE);
+        app.input(Input::Pause, SIZE);
+        assert_eq!(app.message().len(), 1);
     }
 }

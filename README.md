@@ -19,7 +19,7 @@ Run it in a second terminal while Claude Code works. There is nothing to set up.
 | Passes them | The walls come down, for 5 points |
 | Finishes, or asks you something | The game pauses and beeps |
 
-There is always a crumb worth 1, for when your agent is thinking.
+There is always a crumb worth 1, for when your agent is thinking. The snake speeds up as it eats, and when you crash you get a recap of what your agent did that round.
 
 ## Pause for approvals
 
