@@ -1,4 +1,4 @@
-# Push a tag such as v0.1.0 to build every platform and publish to npm.
+# Push a tag such as v0.1.0 to build every platform, publish to npm and create a GitHub release.
 # Needs an NPM_TOKEN secret that may publish the snakewhile packages.
 name: Release
 on:
@@ -53,3 +53,13 @@ jobs:
           npm publish ./npm/dist/snakewhile --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --notes 'Play it with `npx snakewhile`.'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
