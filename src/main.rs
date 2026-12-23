@@ -3,7 +3,10 @@ mod events;
 mod game;
 mod render;
 mod sessions;
+mod setup;
+mod waiting;
 
+use std::fmt::Display;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -31,10 +34,13 @@ const HELP: &str = "\
 Snake for your terminal, fed by what your coding agent is doing.
 
 Run it in a second terminal while Claude Code works. It reads Claude Code's
-session logs on this computer, changes nothing, and sends nothing anywhere.
+session logs on this computer, and sends nothing anywhere.
 
 Usage: snakewhile [--demo]
+       snakewhile setup [--remove]
 
+  setup          Pause the game when Claude Code asks for approval. Shows the
+                 change to your Claude Code settings and asks first
   --demo         Play with a pretend agent
   -h, --help     Show this help
   -V, --version  Show the version
@@ -45,8 +51,18 @@ Keys   arrows or WASD move, space pauses, R restarts, Tab next agent, Q quits
 ";
 
 fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["hook"] => {
+            waiting::hook();
+            return ExitCode::SUCCESS;
+        }
+        ["setup"] => return finish(setup::run(false)),
+        ["setup", "--remove"] => return finish(setup::run(true)),
+        _ => {}
+    }
     let mut demo = false;
-    for arg in env::args().skip(1) {
+    for arg in &args {
         match arg.as_str() {
             "--demo" => demo = true,
             "-h" | "--help" => {
@@ -67,7 +83,11 @@ fn main() -> ExitCode {
         eprintln!("error: snakewhile needs a terminal to play in");
         return ExitCode::FAILURE;
     }
-    match play(demo) {
+    finish(play(demo))
+}
+
+fn finish<E: Display>(result: Result<(), E>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
@@ -126,13 +146,14 @@ struct Agents {
 impl Agents {
     /// Returns true when it starts watching its first agent.
     fn scan(&mut self) -> bool {
-        let Some(folder) = sessions::logs_folder() else { return false };
+        let Some(folder) = sessions::claude_folder().map(|f| f.join("projects")) else { return false };
+        let markers = waiting::folder();
         let recent = sessions::recent(&folder);
         let watched = self.followers.get(self.current).map(|f| f.path.clone());
         self.followers.retain(|f| recent.contains(&f.path) || Some(&f.path) == watched.as_ref());
         for path in recent {
             if !self.followers.iter().any(|f| f.path == path)
-                && let Ok(follower) = Follower::open(&path)
+                && let Ok(follower) = Follower::open(&path, markers.as_deref())
             {
                 self.followers.push(follower);
             }
@@ -280,7 +301,7 @@ fn play(demo: bool) -> io::Result<()> {
 }
 
 fn best_file() -> Option<PathBuf> {
-    Some(env::home_dir()?.join(".snakewhile").join("best"))
+    Some(waiting::home()?.join("best"))
 }
 
 fn load_best() -> u32 {

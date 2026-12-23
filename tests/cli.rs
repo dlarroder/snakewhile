@@ -12,6 +12,19 @@ fn help_and_version_work_without_a_terminal() {
 }
 
 #[test]
+fn setup_never_changes_settings_without_asking() {
+    let output = run(&["setup"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8(output.stderr).unwrap().contains("ask first"));
+}
+
+#[test]
+fn the_hook_is_silent_whatever_it_is_given() {
+    let output = run(&["hook"]);
+    assert!(output.status.success() && output.stdout.is_empty() && output.stderr.is_empty());
+}
+
+#[test]
 fn mistakes_are_explained() {
     let bad = run(&["--nope"]);
     assert_eq!(bad.status.code(), Some(2));

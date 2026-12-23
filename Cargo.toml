@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 crossterm = "0.29"
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "0.4", default-features = false }

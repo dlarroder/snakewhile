@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::waiting::fingerprint;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Working,
@@ -16,15 +18,27 @@ pub enum Event {
     ChecksPassed,
 }
 
-/// Remembers commands that have started but not finished.
+struct Tool {
+    fingerprint: u64,
+    /// Only for commands whose result says how they went.
+    command: Option<String>,
+}
+
+/// Remembers tools that have started but not finished.
 #[derive(Default)]
 pub struct Parser {
-    open: HashMap<String, String>,
+    open: HashMap<String, Tool>,
+    /// Fingerprints of the tools that finished on the last line.
+    pub finished: Vec<u64>,
+    /// Whether the last line was the user talking or interrupting.
+    pub user_spoke: bool,
 }
 
 impl Parser {
     pub fn parse(&mut self, line: &str) -> Vec<Event> {
         let mut events = Vec::new();
+        self.finished.clear();
+        self.user_spoke = false;
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             return events;
         };
@@ -42,6 +56,7 @@ impl Parser {
             Some("user") => {
                 let text = content.as_str().or_else(|| blocks.iter().find_map(|b| b["text"].as_str()));
                 if let Some(text) = text {
+                    self.user_spoke = true;
                     let interrupted = text.starts_with("[Request interrupted");
                     events.push(if interrupted { Event::Done } else { Event::Working });
                 }
@@ -54,9 +69,20 @@ impl Parser {
         events
     }
 
+    pub fn is_open(&self, fingerprint: u64) -> bool {
+        self.open.values().any(|tool| tool.fingerprint == fingerprint)
+    }
+
     fn tool_started(&mut self, block: &Value, events: &mut Vec<Event>) {
         let input = &block["input"];
-        match block["name"].as_str().unwrap_or_default() {
+        let name = block["name"].as_str().unwrap_or_default();
+        if let Some(id) = block["id"].as_str() {
+            // A background command reports back before it has finished
+            let judged = name == "Bash" && input["run_in_background"] != true;
+            let command = input["command"].as_str().filter(|_| judged).map(str::to_owned);
+            self.open.insert(id.to_owned(), Tool { fingerprint: fingerprint(name, input), command });
+        }
+        match name {
             "AskUserQuestion" | "ExitPlanMode" => {
                 events.push(Event::NeedsYou);
             }
@@ -71,10 +97,6 @@ impl Parser {
                 events.push(Event::Working);
                 if let Some(command) = input["command"].as_str() {
                     events.push(Event::Ran(command_name(command)));
-                    // A background command reports back before it has finished
-                    if let (Some(id), false) = (block["id"].as_str(), input["run_in_background"] == true) {
-                        self.open.insert(id.to_owned(), command.to_owned());
-                    }
                 }
             }
             _ => events.push(Event::Working),
@@ -83,8 +105,10 @@ impl Parser {
 
     fn tool_finished(&mut self, block: &Value, events: &mut Vec<Event>) {
         events.push(Event::Working);
-        let command = block["tool_use_id"].as_str().and_then(|id| self.open.remove(id));
-        let Some(command) = command else { return };
+        let tool = block["tool_use_id"].as_str().and_then(|id| self.open.remove(id));
+        let Some(tool) = tool else { return };
+        self.finished.push(tool.fingerprint);
+        let Some(command) = tool.command else { return };
         let errored = block["is_error"] == true;
         if is_check(&command) {
             let failed = errored || reports_failure(&block["content"]);

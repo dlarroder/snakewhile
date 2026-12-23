@@ -21,6 +21,16 @@ Run it in a second terminal while Claude Code works. There is nothing to set up.
 
 There is always a crumb worth 1, for when your agent is thinking.
 
+## Pause for approvals
+
+The game can also pause when Claude Code asks for your approval. That needs a one-time setup:
+
+```sh
+npx snakewhile setup
+```
+
+It shows the hook it will add to your Claude Code settings and asks before saving. The hook only leaves a marker in `~/.snakewhile` for the game. It never approves or denies anything, and never saves the command. Undo it with `npx snakewhile setup --remove`.
+
 ## Keys
 
 Arrows or WASD move, Space pauses, Enter resumes, R restarts, Tab watches your next agent, Q quits.
@@ -29,12 +39,12 @@ No agent running? Try `npx snakewhile --demo`.
 
 ## Privacy
 
-It reads the session logs Claude Code keeps in `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR`). It never changes them or your settings, never goes online, and only shows file names and short command names. Your best score is saved in `~/.snakewhile`.
+It reads the session logs Claude Code keeps in `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR`). It never changes them, never goes online, and only shows file names and short command names. Your settings change only if you run `setup` and say yes. Your best score is saved in `~/.snakewhile`.
 
 ## Limits
 
 - Claude Code only, for now.
-- It cannot tell when Claude Code is waiting for you to approve a command.
+- It cannot tell when Claude Code is waiting for you to approve a command unless you run `setup`.
 - The log format is not a public interface, so a Claude Code update could break it.
 
 MIT
