@@ -22,7 +22,7 @@ assert.match(npm("exec", "--no", "--", "snakewhile", "--version"), /^snakewhile 
 assert.equal(run("--nope").status, 2);
 assert.equal(run().status, 1);
 
-rmSync(join(folder, "node_modules", platform), { recursive: true });
+rmSync(join(folder, "node_modules/@dlarroder", platform), { recursive: true });
 const missing = run("--version");
 assert.equal(missing.status, 1);
 assert.match(missing.stderr, /has no build for/);

@@ -7,7 +7,7 @@ const file = process.platform === "win32" ? "snakewhile.exe" : "snakewhile";
 
 let program;
 try {
-	program = require.resolve(`snakewhile-${platform}/bin/${file}`);
+	program = require.resolve(`@dlarroder/snakewhile-${platform}/bin/${file}`);
 } catch {
 	console.error(
 		`error: snakewhile has no build for ${platform}, or npm skipped it.\nTry installing again without --no-optional or --omit=optional.`,

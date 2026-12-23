@@ -1,7 +1,7 @@
 // Usage: node scripts/build-npm.mjs launcher | <platform-arch> <program>
 // Writes ready-to-publish packages to npm/dist. The version comes from Cargo.toml.
 import { chmodSync, copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
 const PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64"];
@@ -9,7 +9,7 @@ const version = /^version = "(.+)"$/m.exec(readFileSync(join(root, "Cargo.toml")
 const shared = { version, license: "MIT" };
 
 function write(name, manifest, fill) {
-	const folder = join(root, "npm/dist", name);
+	const folder = join(root, "npm/dist", basename(name));
 	rmSync(folder, { recursive: true, force: true });
 	mkdirSync(join(folder, "bin"), { recursive: true });
 	fill(folder);
@@ -28,7 +28,7 @@ if (target === "launcher") {
 			bin: { snakewhile: "bin/snakewhile.js" },
 			files: ["bin"],
 			engines: { node: ">=18" },
-			optionalDependencies: Object.fromEntries(PLATFORMS.map((p) => [`snakewhile-${p}`, version])),
+			optionalDependencies: Object.fromEntries(PLATFORMS.map((p) => [`@dlarroder/snakewhile-${p}`, version])),
 		},
 		(folder) => {
 			cpSync(join(root, "npm/snakewhile/bin"), join(folder, "bin"), { recursive: true });
@@ -39,7 +39,7 @@ if (target === "launcher") {
 	const [os, cpu] = target.split("-");
 	const file = os === "win32" ? "snakewhile.exe" : "snakewhile";
 	write(
-		`snakewhile-${target}`,
+		`@dlarroder/snakewhile-${target}`,
 		{ description: `The ${target} build of snakewhile`, os: [os], cpu: [cpu], files: ["bin"], preferUnplugged: true },
 		(folder) => {
 			copyFileSync(program, join(folder, "bin", file));

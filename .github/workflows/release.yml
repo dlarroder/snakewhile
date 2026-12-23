@@ -33,7 +33,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.platform }}
-          path: snakewhile-*.tgz
+          path: "*.tgz"
           if-no-files-found: error
   publish:
     needs: build
@@ -49,8 +49,12 @@ jobs:
       # The launcher goes last, so nobody installs it before its programs exist
       - run: |
           test "$(ls packages/*.tgz | wc -l)" -eq 5
-          for package in packages/*.tgz; do npm publish "./$package" --access public; done
-          npm publish ./npm/dist/snakewhile --access public
+          npm pack ./npm/dist/snakewhile
+          # Skips what is already on npm, so a release that stopped halfway can be run again
+          for package in packages/*.tgz snakewhile-*.tgz; do
+            id=$(tar -xOf "$package" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0)); p.name + "@" + p.version')
+            npm view "$id" version >/dev/null 2>&1 || npm publish "./$package" --access public
+          done
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
   github-release:
