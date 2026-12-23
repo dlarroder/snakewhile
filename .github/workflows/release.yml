@@ -9,6 +9,7 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false # One missing Mac must not cancel the other builds, see retry.yml
       matrix:
         include:
           - { platform: darwin-arm64, os: macos-latest, target: aarch64-apple-darwin }
@@ -53,11 +54,28 @@ jobs:
       - run: |
           test "$(ls packages/*.tgz | wc -l)" -eq 5
           npm pack ./npm/dist/snakewhile
+          field() { tar -xOf "$1" package/package.json | jq -r ".$2"; }
+          # Asks for what npm install reads. npm's servers cache it for 5 minutes, but not for a new ?now=
+          listed() {
+            curl -s --max-time 30 -H "Accept: application/vnd.npm.install-v1+json" \
+              "https://registry.npmjs.org/$(field "$1" name)?now=$(date +%s%N)" |
+              jq -e --arg version "$(field "$1" version)" '.versions[$version]' >/dev/null 2>&1
+          }
           # Skips what is already on npm, so a release that stopped halfway can be run again
-          for package in packages/*.tgz snakewhile-*.tgz; do
-            id=$(tar -xOf "$package" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0)); p.name + "@" + p.version')
-            npm view "$id" version >/dev/null 2>&1 || npm publish "./$package" --access public
+          publish() { listed "$1" || npm publish "./$1" --access public; }
+          for package in packages/*.tgz; do publish "$package"; done
+          # npm accepts a package minutes before it lists it
+          deadline=$((SECONDS + 15 * 60))
+          for package in packages/*.tgz; do
+            until listed "$package"; do
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "::error::npm still does not list $(field "$package" name)@$(field "$package" version) after 15 minutes, so the launcher was not published. Re-run this job once it does."
+                exit 1
+              fi
+              sleep 10
+            done
           done
+          publish snakewhile-*.tgz
   github-release:
     needs: publish
     runs-on: ubuntu-latest
