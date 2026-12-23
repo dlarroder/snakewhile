@@ -1,5 +1,5 @@
 # Push a tag such as v0.1.0 to build every platform, publish to npm and create a GitHub release.
-# Needs an NPM_TOKEN secret that may publish the snakewhile packages.
+# No npm token: each of the six packages on npm trusts this file by name (npm trust list <package>).
 name: Release
 on:
   push:
@@ -38,10 +38,13 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Proves to npm that this workflow is publishing
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 22, registry-url: "https://registry.npmjs.org" }
+        with: { node-version: 24, registry-url: "https://registry.npmjs.org", package-manager-cache: false }
       - run: test "v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)" = "$GITHUB_REF_NAME"
       - uses: actions/download-artifact@v8
         with: { path: packages, merge-multiple: true }
@@ -55,8 +58,6 @@ jobs:
             id=$(tar -xOf "$package" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0)); p.name + "@" + p.version')
             npm view "$id" version >/dev/null 2>&1 || npm publish "./$package" --access public
           done
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
   github-release:
     needs: publish
     runs-on: ubuntu-latest
