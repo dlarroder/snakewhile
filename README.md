@@ -8,19 +8,7 @@ npx snakewhile
 
 Run it in a second terminal while Claude Code works. There is nothing to set up.
 
-```text
-● working 2m 14s  shop  score 18  best 42
-┌────────────────────────────────────────────┐
-│                                            │
-│     ██████████            ◆ auth.ts        │
-│             ██                             │
-│             ██████        ◆ git status     │
-│   ▓▓▓▓▓▓                                   │
-│   ▓▓▓▓▓▓                  ★ commit         │
-│                •                           │
-└────────────────────────────────────────────┘
-edited auth.ts  space pause · R restart · Q quit
-```
+![A snake eating files and commands as Claude Code works on this repo](https://raw.githubusercontent.com/dlarroder/snakewhile/main/docs/snakewhile.gif)
 
 | Your agent | Your game |
 | --- | --- |
