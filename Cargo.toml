@@ -1,0 +1,21 @@
+[package]
+name = "snakewhile"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Snake for your terminal, fed by what your coding agent is doing"
+license = "MIT"
+publish = false
+
+[dependencies]
+crossterm = "0.29"
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.4", default-features = false }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"
