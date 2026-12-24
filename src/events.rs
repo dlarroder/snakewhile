@@ -110,10 +110,7 @@ impl Parser {
         self.finished.push(tool.fingerprint);
         let Some(command) = tool.command else { return };
         let errored = block["is_error"] == true;
-        if is_check(&command) {
-            let failed = errored || reports_failure(&block["content"]);
-            events.push(if failed { Event::ChecksFailed } else { Event::ChecksPassed });
-        }
+        events.extend(check_result(&command, errored, &block["content"]));
         if !errored && is_commit(&command) {
             events.push(Event::Committed);
         }
@@ -260,25 +257,125 @@ fn is_commit(command: &str) -> bool {
     })
 }
 
-/// Looks for a failure in the output itself, because `test | tail` hides it from the exit code.
-fn reports_failure(content: &Value) -> bool {
+/// Splits a shell line into its commands, each with the separator that follows it.
+fn steps(command: &str) -> Vec<(String, &'static str)> {
+    let command = without_heredocs(command).replace("2>&1", "").replace("&>", ">");
+    let mut steps = Vec::new();
+    let mut rest = command.trim();
+    while !rest.is_empty() {
+        let end = rest.find(['\n', ';', '|', '&']).unwrap_or(rest.len());
+        let (step, tail) = rest.split_at(end);
+        let separator =
+            ["&&", "||", "|", "&", ";", "\n"].into_iter().find(|s| tail.starts_with(s)).unwrap_or("");
+        steps.push((step.to_owned(), separator));
+        rest = tail[separator.len()..].trim_start();
+    }
+    steps
+}
+
+/// How a check went, or nothing when a failure could have gone unseen.
+fn check_result(command: &str, errored: bool, content: &Value) -> Option<Event> {
+    if !is_check(command) {
+        return None;
+    }
     let text = match content {
         Value::String(text) => text.clone(),
         Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
-        _ => return false,
+        _ => String::new(),
     };
-    let count = |w: &str| w.parse::<u32>().is_ok_and(|n| n > 0);
+    let text = without_colors(&text);
+    if errored || reports_failure(&text) {
+        return Some(Event::ChecksFailed);
+    }
+    let steps = steps(command);
+    let checks: Vec<usize> = (0..steps.len()).filter(|&i| is_check(&steps[i].0)).collect();
+    // `test && next` fails when the test does, unlike `test | next` or `test; next`
+    let decides = |i: usize| steps[i..].iter().all(|(_, separator)| matches!(*separator, "&&" | ""));
+    let prints_exit_code = |i: usize| {
+        matches!(steps[i].1, ";" | "\n") && steps.get(i + 1).is_some_and(|(next, _)| next.contains("$?"))
+    };
+    let mut passed = !checks.is_empty() && checks.iter().all(|&i| decides(i));
+    if checks.iter().any(|&i| prints_exit_code(i)) {
+        let codes = printed_exit_codes(&text);
+        if codes.iter().any(|&code| code > 0) {
+            return Some(Event::ChecksFailed);
+        }
+        passed |= !codes.is_empty() && checks.iter().all(|&i| decides(i) || prints_exit_code(i));
+    }
+    passed |= reports_success(&text) && !checks.iter().any(|&i| may_hide_a_failure(&steps[i..]));
+    passed.then_some(Event::ChecksPassed)
+}
+
+/// Whether a check is piped into something that could drop the line about a failure.
+fn may_hide_a_failure(steps: &[(String, &str)]) -> bool {
+    let piped = steps.iter().take_while(|(_, separator)| *separator == "|").count();
+    let filters = &steps[1..steps.len().min(piped + 1)];
+    let looks_for_failures = filters.iter().any(|(step, _)| {
+        let step = step.to_ascii_lowercase();
+        step.contains("fail") || step.contains("error")
+    });
+    filters.iter().any(|(step, _)| match step.split_whitespace().next() {
+        Some("head" | "sed" | "awk") => true,
+        Some("grep" | "rg" | "egrep") => !looks_for_failures,
+        _ => false,
+    })
+}
+
+/// Drops color codes, which would otherwise stick to the numbers after them.
+fn without_colors(text: &str) -> String {
+    let mut parts = text.split("\u{1b}[");
+    let mut plain = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        plain.push_str(
+            part.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';').get(1..).unwrap_or(""),
+        );
+    }
+    plain
+}
+
+fn words(line: &str) -> Vec<&str> {
+    line.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect()
+}
+
+fn is_count(word: &str) -> bool {
+    word.parse::<u32>().is_ok_and(|n| n > 0)
+}
+
+/// The codes printed by the likes of `echo "exit $?"`.
+fn printed_exit_codes(text: &str) -> Vec<u32> {
+    text.lines()
+        .filter_map(|line| match words(line).as_slice() {
+            [.., exit, code] if exit.eq_ignore_ascii_case("exit") => code.parse().ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Looks for a pass in the output, for when the exit code belongs to another command.
+fn reports_success(text: &str) -> bool {
+    text.lines().any(|line| {
+        let words = words(line);
+        words.windows(2).any(|pair| {
+            is_count(pair[0]) && matches!(pair[1], "passed" | "passing" | "pass")
+                || pair[0] == "0" && matches!(pair[1], "errors" | "problems")
+        }) || matches!(words[..], ["pass", n] | ["Checked", n, "file" | "files", ..] if is_count(n))
+    })
+}
+
+/// Looks for a failure in the output itself, because `test | tail` hides it from the exit code.
+fn reports_failure(text: &str) -> bool {
     text.lines().any(|line| {
         if line.contains("error TS") {
             return true;
         }
-        let words: Vec<&str> =
-            line.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        let words = words(line);
         words.windows(2).any(|pair| {
-            let is_failure =
-                |w: &str| matches!(w, "failed" | "failing" | "failures" | "failure" | "errors" | "error");
-            count(pair[0]) && is_failure(pair[1])
-        }) || (line.starts_with("# fail ") && words.get(1).is_some_and(|w| count(w)))
+            is_count(pair[0])
+                && matches!(
+                    pair[1],
+                    "failed" | "failing" | "failures" | "failure" | "fail" | "errors" | "error"
+                )
+        }) || matches!(words[..], ["fail", n] if is_count(n))
     })
 }
 
@@ -344,6 +441,63 @@ mod tests {
             "# fail 1",
         ] {
             assert_eq!(outcome("pnpm test | tail -5", false, output), [Event::ChecksFailed], "{output}");
+        }
+    }
+
+    #[test]
+    fn a_hidden_exit_code_is_not_a_pass() {
+        for (command, output) in [
+            ("pnpm test | tail -1", "Duration 2.1s"),
+            ("pnpm test; echo done", "done"),
+            ("pnpm test || true", ""),
+            ("pnpm lint\npnpm test", ""),
+            ("pnpm test &", ""),
+            // What was cut off could hold the failure
+            ("cargo test 2>&1 | head -50", "test result: ok. 3 passed; 0 failed"),
+            ("pnpm test | grep passing", "12 passing"),
+            ("pnpm test | sed -n '1,20p'", "12 passed"),
+            // This is the exit code of `tail`
+            ("pnpm test | tail -1; echo \"exit $?\"", "exit 0"),
+        ] {
+            assert!(outcome(command, false, output).is_empty(), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_pass_can_be_seen_in_the_output() {
+        for (command, output) in [
+            ("pnpm test 2>&1 | tail -5", "Tests  12 passed (12)"),
+            ("bun test | tail -4", " 12 pass\n 0 fail"),
+            ("pnpm test | tail -5", "\u{1b}[2m Tests \u{1b}[22m \u{1b}[1m\u{1b}[32m12 passed\u{1b}[39m"),
+            ("npx biome check . | tail -3", "Checked 9 files in 9ms. No fixes applied."),
+            ("node --test | tail -8", "# pass 4\n# fail 0"),
+            ("cargo test; echo done", "ok. 3 passed; 0 failed"),
+            ("pnpm test | grep -E \"passed|failed\"", "12 passed"),
+            ("npx oxlint; pnpm lint | tail -3", "Found 2 warnings and 0 errors."),
+            ("pnpm verify > log 2>&1; echo \"verify exit $?\"; tail -3 log", "verify exit 0\nbye"),
+        ] {
+            assert_eq!(outcome(command, false, output), [Event::ChecksPassed], "{command}");
+        }
+    }
+
+    #[test]
+    fn a_visible_exit_code_is_a_pass() {
+        for command in ["cd a && pnpm test 2>&1", "cd a\npnpm test\n", "pnpm lint && pnpm test && echo ok"] {
+            assert_eq!(outcome(command, false, ""), [Event::ChecksPassed], "{command}");
+        }
+    }
+
+    #[test]
+    fn more_failures_are_seen_in_the_output() {
+        for (command, output) in [
+            ("bun test | tail -4", " 11 pass\n 1 fail"),
+            ("pnpm test | tail -5", "\u{1b}[31m2 failed\u{1b}[39m | \u{1b}[32m12 passed\u{1b}[39m"),
+            ("npx biome check . | tail -3", "Checked 9 files in 9ms. No fixes applied.\nFound 2 errors."),
+            ("node --test | tail -8", "ℹ pass 4\nℹ fail 1"),
+            ("pnpm verify > log 2>&1; echo \"verify exit $?\"", "verify exit 1"),
+            ("pnpm test; echo \"exit=$?\"", "exit=2"),
+        ] {
+            assert_eq!(outcome(command, false, output), [Event::ChecksFailed], "{command}");
         }
     }
 
